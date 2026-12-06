@@ -111,9 +111,9 @@ class ExegolImage(SelectableInterface):
         assert self.__image is not None
         # If docker object exists, image is already installed
         self.__is_install = True
-        self.__is_remote = not (len(self.__image.attrs["RepoDigests"]) == 0 and self.__checkLocalLabel())
+        self.__is_remote = not (len(self.getRepoDigests(self.__image)) == 0 and self.__checkLocalLabel())
         # Set init values from docker object
-        if len(self.__image.attrs["RepoTags"]) > 0:
+        if len(self.getRepoTags(self.__image)) > 0:
             # Tag as outdated until the latest tag is found
             self.__outdated = True
             # Tag as a version specific until the latest tag is found
@@ -121,7 +121,7 @@ class ExegolImage(SelectableInterface):
             custom_image = True
             tag_name = self.__name  # Init with old name
             self.__name = ""
-            for repo_tag in self.__image.attrs["RepoTags"]:
+            for repo_tag in self.getRepoTags(self.__image):
                 tag_name = repo_tag.split(':')[-1]
                 if not self.isOfficialImage(repo_tag, suffix=":") or self.isLocal():
                     # Ignoring external images (set container using external image as outdated)
@@ -218,15 +218,16 @@ class ExegolImage(SelectableInterface):
         # Set build date from labels
         self.__build_date = self.__image.labels.get(self.Labels.build_date.value, '') if self.__image.labels is not None else ''
         # Check if local image is sync with remote digest id (check up-to-date status)
-        image_repo, image_digest = self.__parseRepoDigests()
-        self.__is_update = (self.__profile_digest if self.__profile_digest else self.__digest) == image_digest
+        expected_digest = self.__profile_digest if self.__profile_digest else self.__digest
+        image_repo, image_digest = self.__parseRepoDigests(expected_digest)
+        self.__is_update = expected_digest == image_digest
         # If this image is remote, set digest ID
-        self.__is_remote = not (len(self.__image.attrs["RepoDigests"]) == 0 and self.__checkLocalLabel())
+        self.__is_remote = not (len(self.getRepoDigests(self.__image)) == 0 and self.__checkLocalLabel())
         if self.__is_remote:
             self.__setDigest(image_digest)
             self.__setRepository(image_repo)
         # Add version tag (if available)
-        for repo_tag in docker_image.attrs["RepoTags"]:
+        for repo_tag in self.getRepoTags(docker_image):
             tmp_name, tmp_tag = repo_tag.split(':')
             version_parsed = self.tagNameParsing(tmp_tag)
             if tmp_name in ConstantConfig.OFFICIAL_REPOSITORIES and version_parsed:
@@ -259,6 +260,7 @@ class ExegolImage(SelectableInterface):
             self.__build_date = meta.build_date
         self.__setLatestVersion(meta.version)
         self.__setLatestRemoteId(meta.repo_digest)
+        self.__syncLocalDigest()
         # Check if local image is sync with remote digest id (check up-to-date status)
         self.__is_update = self.__digest == self.__profile_digest
         if not self.__digest:
@@ -367,6 +369,7 @@ class ExegolImage(SelectableInterface):
                         remote_digest, version = await SupabaseUtils.get_tag_version(self.__name, self.__arch)
             if remote_digest is not None:
                 self.__setLatestRemoteId(remote_digest)
+                self.__syncLocalDigest()
                 if self.__digest:
                     # Compare current and remote latest digest for up-to-date status
                     self.__is_update = self.__digest == self.__profile_digest
@@ -459,9 +462,9 @@ class ExegolImage(SelectableInterface):
             selected: Optional[SupabaseImage] = None
 
             skip_image = False
-            if len(img.attrs.get('RepoTags', [])) == 0:
+            if len(cls.getRepoTags(img)) == 0:
                 # If RepoTags is lost, fallback to label and RepoDigests (happen when there is multiple arch install on the same tag name)
-                for sub_image in img.attrs.get('RepoDigests', []):
+                for sub_image in cls.getRepoDigests(img):
                     current_image, current_id = sub_image.split('@')
                     for remote in remote_images:
                         if remote.repo_digest == current_id:
@@ -473,7 +476,7 @@ class ExegolImage(SelectableInterface):
                 if selected is None and current_tag is not None:
                     selected = remote_img_dict.get(current_tag)
             else:
-                for sub_image in img.attrs.get('RepoTags', []):
+                for sub_image in cls.getRepoTags(img):
                     # parse multi-tag images (latest tag / version specific tag)
                     current_image, current_tag = sub_image.split(':')
                     tag_match = remote_img_dict.get(current_tag)
@@ -613,18 +616,55 @@ class ExegolImage(SelectableInterface):
         self.__repository = repo
         self.__is_official = self.isOfficialImage(repo)
 
-    def __parseRepoDigests(self) -> Tuple[str, str]:
+    def __parseRepoDigests(self, expected_digest: Optional[str] = None) -> Tuple[str, str]:
         """Parse the repository of a local image.
-        Return repository path and digest id from the current docker object."""
+        Return repository path and digest id from the current docker object.
+        Podman can keep several digests for the same repository (manifest list + platform manifest),
+        when an expected digest is supplied and found, it is preferred over the first official one."""
         assert self.__image is not None
         default_repo = ""
         default_digest = ""
-        for digest_id in self.__image.attrs["RepoDigests"]:
-            default_repo, default_digest = digest_id.split('@')
-            # Find digest id from the right repository
-            if self.isOfficialImage(default_repo):
-                break
+        for digest_id in self.getRepoDigests(self.__image):
+            repo, digest = digest_id.split('@')
+            if expected_digest and digest == expected_digest:
+                return repo, digest
+            # Keep the first digest from the right repository
+            if not self.isOfficialImage(default_repo):
+                default_repo, default_digest = repo, digest
         return default_repo, default_digest
+
+    def __syncLocalDigest(self) -> None:
+        """Once the latest remote digest is known, select it as the local digest if the local image also carries it.
+        Needed with podman where an image keeps several digests and the first one is not always the remote one."""
+        if self.__image is None or not self.__is_remote or not self.__profile_digest:
+            return
+        repo, digest = self.__parseRepoDigests(self.__profile_digest)
+        if digest == self.__profile_digest:
+            self.__setDigest(digest)
+            self.__setRepository(repo)
+
+    @staticmethod
+    def normalizeRepository(name: str) -> str:
+        """Podman always fully qualifies Docker Hub references (docker.io/nwodtuhs/exegol)
+        where Docker keeps the short form (nwodtuhs/exegol). Strip the Docker Hub prefix
+        so the rest of the wrapper sees the same names on both engines."""
+        for prefix in ("docker.io/", "index.docker.io/"):
+            if name.startswith(prefix):
+                name = name[len(prefix):]
+                if name.startswith("library/"):
+                    name = name[len("library/"):]
+                break
+        return name
+
+    @classmethod
+    def getRepoTags(cls, image: Image) -> List[str]:
+        """Return the RepoTags of a docker image, normalized across docker and podman"""
+        return [cls.normalizeRepository(tag) for tag in image.attrs.get("RepoTags") or []]
+
+    @classmethod
+    def getRepoDigests(cls, image: Image) -> List[str]:
+        """Return the RepoDigests of a docker image, normalized across docker and podman"""
+        return [cls.normalizeRepository(digest) for digest in image.attrs.get("RepoDigests") or []]
 
     def setRepository(self, repository: str) -> None:
         """Set the current image repository. For legacy compatibility of community images."""
@@ -825,14 +865,15 @@ class ExegolImage(SelectableInterface):
         """Find and return the right id to target the current image for docker.
         If tag is lost, fallback to local image id."""
         assert self.__image is not None
-        if self.getFullName() in self.__image.attrs.get('RepoTags', []):
+        if self.getFullName() in self.getRepoTags(self.__image):
             return self.getFullName()
-        elif self.getFullVersionName() in self.__image.attrs.get('RepoTags', []):
+        elif self.getFullVersionName() in self.getRepoTags(self.__image):
             return self.getFullVersionName()
         return self.getLocalId()
 
     @staticmethod
     def isOfficialImage(image_name: str, suffix: str = "") -> bool:
+        image_name = ExegolImage.normalizeRepository(image_name)
         for repository in ConstantConfig.OFFICIAL_REPOSITORIES:
             if image_name.startswith(repository + suffix):
                 return True

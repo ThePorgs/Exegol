@@ -439,6 +439,7 @@ class ExegolManager:
             logger.debug(f"Python environment: {EnvInfo.current_platform}")
             logger.debug(f"Docker engine: {EnvInfo.getDockerEngine().value}")
         logger.debug(f"Docker desktop: {boolFormatter(EnvInfo.isDockerDesktop())}")
+        logger.debug(f"Podman: {boolFormatter(EnvInfo.isPodman())}")
         logger.debug(f"Shell type: {EnvInfo.getShellType()}")
         if OptionResolver().get(OptionKey.AUTO_CHECK_UPDATES):
             await UpdateManager.checkForWrapperUpdate()

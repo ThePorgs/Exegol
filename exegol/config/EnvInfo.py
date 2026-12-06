@@ -48,6 +48,9 @@ class EnvInfo:
     is_windows_shell: bool = current_platform == "Windows"
     is_mac_shell: bool = not is_windows_shell and not is_linux_shell  # If not Linux nor Windows, its (probably) a mac
     __is_docker_desktop: bool = False
+    __is_podman: bool = False
+    # Daemon socket found by the wrapper itself (e.g. podman fallback), shared with the docker / podman CLI
+    __docker_host_override: Optional[str] = None
     # Docker client settings shared by the SDK and the docker CLI
     docker_env_names: Tuple[str, ...] = ("DOCKER_HOST", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH")
     __windows_release: Optional[str] = None
@@ -127,7 +130,14 @@ class EnvInfo:
             # An empty value is meaningful, e.g. docker-py reads an empty DOCKER_TLS_VERIFY as false
             if value is not None:
                 environment[name] = value
+        if cls.__docker_host_override is not None and "DOCKER_HOST" in names:
+            environment["DOCKER_HOST"] = cls.__docker_host_override
         return environment
+
+    @classmethod
+    def setDockerHost(cls, docker_host: str) -> None:
+        """Set the daemon socket selected by the wrapper when none is configured by the user"""
+        cls.__docker_host_override = docker_host
 
     @classmethod
     def get_x11_client_env(cls) -> Dict[str, str]:
@@ -148,8 +158,9 @@ class EnvInfo:
         return env
 
     @classmethod
-    def initData(cls, docker_info: Dict[str, str]) -> None:
+    def initData(cls, docker_info: Dict[str, str], is_podman: bool = False) -> None:
         """Initialize information from Docker daemon data"""
+        cls.__is_podman = is_podman
         # Fetch data from Docker daemon
         docker_os = docker_info.get("OperatingSystem", "unknown").lower()
         docker_kernel = docker_info.get("KernelVersion", "unknown").lower()
@@ -236,6 +247,11 @@ class EnvInfo:
     def isWaylandAvailable(cls) -> bool:
         """Return true if wayland is detected on the host"""
         return cls.getDisplayServer() == cls.DisplayServer.WAYLAND or bool(cls.get_env("WAYLAND_DISPLAY"))
+
+    @classmethod
+    def isPodman(cls) -> bool:
+        """Return true if the docker API is served by podman"""
+        return cls.__is_podman
 
     @classmethod
     def isDockerDesktop(cls) -> bool:

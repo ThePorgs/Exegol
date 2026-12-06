@@ -42,6 +42,20 @@ def _docker_client_environment() -> Dict[str, str]:
     return EnvInfo.get_env_overlay(EnvInfo.docker_env_names)
 
 
+def _podman_socket_candidates() -> List[str]:
+    """Return the podman API sockets that can be used when no docker daemon is reachable.
+    Podman serves a Docker compatible API on these sockets (systemctl [--user] enable --now podman.socket)."""
+    candidates = []
+    container_host = EnvInfo.get_env("CONTAINER_HOST")
+    if container_host and container_host.startswith("unix://"):
+        candidates.append(container_host)
+    runtime_dir = EnvInfo.get_env("XDG_RUNTIME_DIR")
+    if runtime_dir:
+        candidates.append(f"unix://{runtime_dir}/podman/podman.sock")
+    candidates.append("unix:///run/podman/podman.sock")
+    return [c for c in dict.fromkeys(candidates) if os.path.exists(c[len("unix://"):])]
+
+
 class DockerUtils(metaclass=MetaSingleton):
 
     def __init__(self) -> None:
@@ -49,13 +63,13 @@ class DockerUtils(metaclass=MetaSingleton):
         try:
             # Connect Docker SDK to the local docker instance.
             # Docker connection setting is loaded from the user environment variables.
-            self.__client: DockerClient = docker.from_env(environment=_docker_client_environment(), timeout=300)
+            self.__client: DockerClient = self.__connect()
             # Check if the docker daemon is serving linux container
             self.__daemon_info = self.__client.info()
             if self.__daemon_info.get("OSType", "linux").lower() != "linux":
                 logger.critical(
                     f"Docker daemon is not serving linux container ! Docker OS Type is: {self.__daemon_info.get('OSType', 'linux')}")
-            EnvInfo.initData(self.__daemon_info)
+            EnvInfo.initData(self.__daemon_info, is_podman=self.__isPodman())
         except DockerException as err:
             if 'ConnectionRefusedError' in str(err):
                 logger.critical(f"Unable to connect to docker (from env config). Is docker running on your machine? Exiting.{os.linesep}"
@@ -77,6 +91,39 @@ class DockerUtils(metaclass=MetaSingleton):
         self.__containers: Optional[List[ExegolContainer]] = None
         self.__containers_with_size: bool = False
         self.__docker_df_cache: Optional[Dict[str, Any]] = None
+
+    @staticmethod
+    def __connect() -> DockerClient:
+        """Connect the Docker SDK to the local docker instance.
+        Docker connection setting is loaded from the user environment variables.
+        When nothing is configured and no docker daemon answers, fall back to a podman API socket if one is available."""
+        environment = _docker_client_environment()
+        try:
+            return docker.from_env(environment=environment, timeout=300)
+        except DockerException as err:
+            if environment.get("DOCKER_HOST"):
+                # The user explicitly configured a daemon, don't try to guess another one
+                raise
+            for socket in _podman_socket_candidates():
+                logger.debug(f"Docker is not reachable ({err}), trying podman socket: {socket}")
+                try:
+                    client = DockerClient(base_url=socket, timeout=300)
+                    client.ping()
+                except (DockerException, requests.exceptions.ConnectionError) as podman_err:
+                    logger.debug(f"Podman socket {socket} is not usable: {podman_err}")
+                    continue
+                # Shell sessions (docker / podman exec) must reach the same daemon as the SDK
+                EnvInfo.setDockerHost(socket)
+                return client
+            raise
+
+    def __isPodman(self) -> bool:
+        """Check if the daemon behind the docker API is podman"""
+        try:
+            components = self.__client.version().get("Components") or []
+        except (APIError, ReadTimeout, requests.exceptions.ConnectionError):
+            return False
+        return any("podman" in str(component.get("Name", "")).lower() for component in components)
 
     def clearCache(self) -> None:
         """Remove class's images and containers data cache
@@ -436,6 +483,9 @@ class DockerUtils(metaclass=MetaSingleton):
 
     def networkExist(self, network_name: str) -> bool:
         """Return True is the supplied network name exist"""
+        if network_name in ExegolNetwork.DEFAULT_DOCKER_NETWORK:
+            # Built-in network modes always exist, podman accepts them but doesn't list them as networks
+            return True
         return self.getNetwork(network_name) is not None
 
     def __listDockerNetworks(self) -> List[str]:
@@ -682,8 +732,8 @@ class DockerUtils(metaclass=MetaSingleton):
         ids = set()
         for img in images:
             # len tags = 0 handle exegol <none> images (nightly image lost their tag after update)
-            if len(img.attrs.get('RepoTags', [])) == 0 or \
-                    image_name in [repo_tag.split(':')[0] for repo_tag in img.attrs.get("RepoTags", [])]:
+            if len(ExegolImage.getRepoTags(img)) == 0 or \
+                    image_name in [repo_tag.split(':')[0] for repo_tag in ExegolImage.getRepoTags(img)]:
                 result.append(img)
                 ids.add(img.id)
         return result, ids
