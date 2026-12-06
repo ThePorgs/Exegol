@@ -272,6 +272,15 @@ class ExegolContainer(ExegolContainerTemplate, SelectableInterface):
                 if handler is not None:
                     signal.signal(saved_signum, handler)
 
+    @staticmethod
+    def __containerCli() -> str:
+        """Return the CLI command used to attach a shell, matching the daemon used by the SDK.
+        With podman, the podman CLI is preferred (the docker CLI is often not installed) and pointed to the same socket."""
+        if EnvInfo.isPodman() and shutil.which("podman"):
+            docker_host = EnvInfo.get_env_overlay(EnvInfo.docker_env_names).get("DOCKER_HOST")
+            return f"podman --url {shlex.quote(docker_host)}" if docker_host else "podman"
+        return "docker"
+
     async def spawnShell(self) -> None:
         """Spawn a shell on the docker container"""
         self.__check_start_version()
@@ -304,7 +313,7 @@ class ExegolContainer(ExegolContainerTemplate, SelectableInterface):
             options += " " + " ".join(f"-e {shlex.quote(env)}" for env in envs)
         if spawn_all_capabilities:
             options += " --privileged"
-        cmd = f"docker exec{options} -ti {self.getFullId()} {self.config.getShellCommand()}"
+        cmd = f"{self.__containerCli()} exec{options} -ti {self.getFullId()} {self.config.getShellCommand()}"
         logger.debug(f"Opening shell with: {cmd}")
         if EnvInfo.isDockerDesktop() and (EnvInfo.is_windows_shell or EnvInfo.is_mac_shell):
             # Disable "What's next?" Docker Desktop spam exit message
