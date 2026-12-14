@@ -34,6 +34,7 @@ from exegol.model.SelectableInterface import SelectableInterface
 from exegol.profile.ProfileAskUser import ask_user_for_value
 from exegol.utils.DockerUtils import DockerUtils
 from exegol.utils.ExeLog import logger, ExeLog
+from exegol.utils.GuiUtils import GuiUtils
 from exegol.utils.LocalDatastore import LocalDatastore
 from exegol.utils.SessionHandler import SessionHandler
 
@@ -223,6 +224,7 @@ class ExegolManager:
         assert container is not None and type(container) is list
         for c in container:
             await c.stop(timeout=5)
+        GuiUtils.revokeX11Acls(await DockerUtils().listContainers())
 
     @classmethod
     async def restart(cls) -> None:
@@ -355,6 +357,7 @@ class ExegolManager:
             # If the image used is deprecated, it must be deleted after the removal of its container
             if c.image.isLocked() and OptionResolver().get(OptionKey.AUTO_REMOVE_IMAGES):
                 await DockerUtils().removeImage(c.image, upgrade_mode=True)
+        GuiUtils.revokeX11Acls(await DockerUtils().listContainers())
 
     @classmethod
     async def activate(cls) -> None:
@@ -439,6 +442,7 @@ class ExegolManager:
             logger.debug(f"Python environment: {EnvInfo.current_platform}")
             logger.debug(f"Docker engine: {EnvInfo.getDockerEngine().value}")
         logger.debug(f"Docker desktop: {boolFormatter(EnvInfo.isDockerDesktop())}")
+        logger.debug(f"Rootless engine: {boolFormatter(EnvInfo.isRootlessEngine())}")
         logger.debug(f"Shell type: {EnvInfo.getShellType()}")
         if OptionResolver().get(OptionKey.AUTO_CHECK_UPDATES):
             await UpdateManager.checkForWrapperUpdate()

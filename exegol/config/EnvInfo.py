@@ -48,6 +48,7 @@ class EnvInfo:
     is_windows_shell: bool = current_platform == "Windows"
     is_mac_shell: bool = not is_windows_shell and not is_linux_shell  # If not Linux nor Windows, its (probably) a mac
     __is_docker_desktop: bool = False
+    __is_rootless_engine: bool = False
     # Docker client settings shared by the SDK and the docker CLI
     docker_env_names: Tuple[str, ...] = ("DOCKER_HOST", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH")
     __windows_release: Optional[str] = None
@@ -156,6 +157,8 @@ class EnvInfo:
         # Storage driver: 'overlay2' is the legacy graphdriver, 'overlayfs' the containerd snapshotter
         cls.__docker_storage_driver = docker_info.get("Driver")
         cls.__docker_server_version = cls.__parseVersion(docker_info.get("ServerVersion"))
+        # Reported by rootless Docker and by rootless Podman through its Docker-compatible API
+        cls.__is_rootless_engine = "name=rootless" in docker_info.get("SecurityOptions", [])
         # Deduct a Windows Host from data
         cls.__is_docker_desktop = docker_os == "docker desktop"
         is_host_windows = cls.__is_docker_desktop and "microsoft" in docker_kernel
@@ -241,6 +244,11 @@ class EnvInfo:
     def isDockerDesktop(cls) -> bool:
         """Return true if docker desktop is used on the host"""
         return cls.__is_docker_desktop
+
+    @classmethod
+    def isRootlessEngine(cls) -> bool:
+        """Return true if the docker engine runs rootless: the container root is then an unprivileged host user"""
+        return cls.__is_rootless_engine
 
     @classmethod
     def isOrbstack(cls) -> bool:
