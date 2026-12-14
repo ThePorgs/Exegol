@@ -88,6 +88,7 @@ _TEMPLATE_KEY_PATHS: Tuple[Tuple[str, ...], ...] = (
     ('config', 'auto_update_workspace_fs'),
     ('config', 'default_start_shell'),
     ('config', 'enable_exegol_resources'),
+    ('config', 'exegol_resources_read_only'),
     ('config', 'shell_logging'),
     ('config', 'shell_logging', 'always_enable'),
     ('config', 'shell_logging', 'logging_method'),
@@ -155,6 +156,7 @@ class UserConfig(DataFileUtils, metaclass=MetaSingleton):
         self.auto_update_workspace_fs: bool = False
         self.default_start_shell: str = "zsh"
         self.enable_exegol_resources: bool = True
+        self.exegol_resources_read_only: bool = True
         # Shell logging
         self.shell_logging_method: str = "asciinema"
         self.shell_logging_compress: bool = True
@@ -362,6 +364,10 @@ config:
     
     # Enable Exegol resources
     enable_exegol_resources: {self.enable_exegol_resources}
+    
+    # Mount Exegol resources read-only (/opt/resources) in new containers. Existing containers keep their current mount.
+    # Exegol runs git in this folder on the host: a container that can write to it could make a later update run commands as your host user. Set to False only if a container must write there.
+    exegol_resources_read_only: {self.exegol_resources_read_only}
     
     # Change the configuration of the shell logging functionality
     shell_logging:
@@ -642,6 +648,7 @@ config:
             self.default_start_shell = user_shell
 
         self.enable_exegol_resources = self._load_config_bool(config_data, 'enable_exegol_resources', self.enable_exegol_resources)
+        self.exegol_resources_read_only = self._load_config_bool(config_data, 'exegol_resources_read_only', self.exegol_resources_read_only)
 
         # Shell_logging section
         shell_logging_data, shell_logging_refused = self.__load_section(config_data, "shell_logging")
@@ -940,6 +947,7 @@ config:
             "Exegol resources: " + (f"[magenta]{self.exegol_resources_path}[/magenta]"
                                     if self.enable_exegol_resources else
                                     boolFormatter(self.enable_exegol_resources)),
+            f"Exegol resources read-only: {boolFormatter(self.exegol_resources_read_only)}",
             f"Exegol images: [magenta]{self.exegol_images_path}[/magenta]",
             f"My resources: [magenta]{self.my_resources_path}[/magenta]",
             f"Auto-check updates: {boolFormatter(self.auto_check_updates)}",

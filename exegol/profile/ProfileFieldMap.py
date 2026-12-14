@@ -178,6 +178,12 @@ PROFILE_TIER_DEAD: Dict[OptionKey, str] = {
         "download-consent flag out-rank a container-shape option. See the matching note in "
         "PROFILE_USER_CONFIG_MAP's comment block above, which is where that reasoning is "
         "recorded in full; this entry points at it rather than restating it differently.",
+    OptionKey.EXEGOL_RESOURCES_READ_ONLY:
+        "A host security boundary, not a container shape. The wrapper runs git in the host "
+        "exegol-resources checkout, so a container able to write there could plant git "
+        "configuration that runs commands as the host user on the next update. A shareable "
+        "profile able to set it could reopen that write path for an operator who never chose "
+        "it; only the operator's own `config.yml` may.",
     # -- structurally circular: a profile setting these would choose which profile is read --
     OptionKey.SENTINEL_PROFILE_PATH:
         "Structurally circular, not a preference. This path is WHERE Sentinel audit "

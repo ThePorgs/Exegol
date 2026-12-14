@@ -746,7 +746,8 @@ class ContainerConfig:
             logger.verbose("Config: Enabling exegol resources volume")
             self.__exegol_resources = True
             # Adding volume config
-            self.addVolume(OptionResolver().get(OptionKey.EXEGOL_RESOURCES_PATH), StaticContainerPath.EXEGOL_RESOURCES.value)
+            self.addVolume(OptionResolver().get(OptionKey.EXEGOL_RESOURCES_PATH), StaticContainerPath.EXEGOL_RESOURCES.value,
+                           read_only=OptionResolver().get(OptionKey.EXEGOL_RESOURCES_READ_ONLY))
         return True
 
     def disableExegolResources(self) -> None:
