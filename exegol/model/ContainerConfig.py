@@ -221,9 +221,10 @@ class ContainerConfig:
                     f"{device.get('PathOnHost', '?')}:{device.get('PathInContainer', '?')}:{device.get('CgroupPermissions', '?')}")
         logger.debug(f"└── Load devices : {self.__devices}")
         extra_hosts = host_config.get("ExtraHosts", [])
-        for entry in extra_hosts:
-            hostname, ip = entry.rsplit(":", 1)
-            self.setExtraHost(hostname, ip)
+        if extra_hosts is not None:
+            for entry in extra_hosts:
+                hostname, ip = entry.rsplit(":", 1)
+                self.setExtraHost(hostname, ip)
 
         # Volumes section
         container_name = container.name[7:] if container.name.startswith("exegol-") else container.name
