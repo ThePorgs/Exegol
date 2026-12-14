@@ -57,20 +57,14 @@ class ContainerConfig:
 
     # Verbose only filters
     __verbose_only_envs = ["DISPLAY", "WAYLAND_DISPLAY", "XDG_SESSION_TYPE", "XDG_RUNTIME_DIR", "PATH", "TZ", "_JAVA_OPTIONS"]
-    __verbose_only_mounts = ['/tmp/.X11-unix',
-                             StaticContainerPath.EXEGOL_RESOURCES.value,
-                             '/etc/localtime',
+    # Only read-only plumbing without operator data: display sockets and writable host directories must stay visible.
+    __verbose_only_mounts = ['/etc/localtime',
                              '/etc/timezone',
-                             '/my-resources',
-                             StaticContainerPath.MY_RESOURCES.value,
                              StaticContainerPath.EXEGOL_ENTRYPOINT.value,
                              StaticContainerPath.EXEGOL_SPAWN.value,
-                             '/tmp/wayland-0',
-                             '/tmp/wayland-1',
                              StaticContainerPath.SENTINEL_ZSH_HOOKS.value,
                              StaticContainerPath.SENTINEL_BASH_HOOKS.value,
-                             StaticContainerPath.SENTINEL_LOGGER.value,
-                             StaticContainerPath.SENTINEL_DIRECTORY.value
+                             StaticContainerPath.SENTINEL_LOGGER.value
                              ]
 
     # Whitelist device for Docker Desktop
@@ -2111,9 +2105,8 @@ class ContainerConfig:
             # Not showing technical mounts
             if not verbose and mount.get('Target') in self.__verbose_only_mounts:
                 continue
-            read_only_text = f"[bright_black](RO)[/bright_black] " if verbose else ''
-            read_write_text = f"[orange3](RW)[/orange3] " if verbose else ''
-            result += f"{read_only_text if mount.get('ReadOnly') else read_write_text}{mount.get('Source')} :right_arrow: {mount.get('Target')}{os.linesep}"
+            mode_text = "[bright_black](RO)[/bright_black]" if mount.get('ReadOnly') else "[orange3](RW)[/orange3]"
+            result += f"{mode_text} {mount.get('Source')} :right_arrow: {mount.get('Target')}{os.linesep}"
         return result
 
     def getTextDevices(self, verbose: bool = False) -> str:
