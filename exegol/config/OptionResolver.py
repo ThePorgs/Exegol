@@ -120,6 +120,7 @@ class OptionKey(StrEnum):
     # Not `EXEGOL_RESOURCES` (the container toggle): only decides whether to warn after a
     # failed resources download.
     ENABLE_EXEGOL_RESOURCES = "enable_exegol_resources"
+    EXEGOL_RESOURCES_READ_ONLY = "exegol_resources_read_only"
     # Discovery paths/sources: a profile setting them would choose which profile is read.
     SENTINEL_PROFILE_PATH = "sentinel_profile_path"
     PROFILE_COMPONENT_PATH = "profile_component_path"
@@ -752,6 +753,15 @@ _REGISTRY: Dict[OptionKey, OptionSpec] = {
         metavar="enable_exegol_resources",
         builtin_default=True,
         user_config_attr="enable_exegol_resources",
+        merge_policy=MergePolicy.OVERRIDE,
+        scope=OptionScope.CREATION_ONLY,
+    ),
+    OptionKey.EXEGOL_RESOURCES_READ_ONLY: OptionSpec(
+        dest="",
+        flags=(),
+        metavar="exegol_resources_read_only",
+        builtin_default=True,
+        user_config_attr="exegol_resources_read_only",
         merge_policy=MergePolicy.OVERRIDE,
         scope=OptionScope.CREATION_ONLY,
     ),
