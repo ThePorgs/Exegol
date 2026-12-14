@@ -1,10 +1,11 @@
+import json
 import os
 import sqlite3
 import sys
 import threading
 from enum import IntEnum
 from pathlib import Path
-from typing import Tuple, Optional, Union, cast
+from typing import List, Tuple, Optional, Union, cast
 
 from exegol.config.ConstantConfig import ConstantConfig
 from exegol.utils.ExeLog import logger
@@ -21,6 +22,7 @@ class LocalDatastore(metaclass=MetaSingleton):
         TOKEN = 2
         SESSION = 3
         ACTIVATION_ID = 4
+        X11_ACL = 5
 
     def __init__(self) -> None:
 
@@ -144,6 +146,24 @@ class LocalDatastore(metaclass=MetaSingleton):
         if type(act_id) is bytes:
             act_id = act_id.decode("utf-8")
         return cast(Optional[str], act_id)
+
+    # X11 SECTION
+
+    def get_x11_acls(self) -> List[Tuple[str, str]]:
+        """Return the (display, entry) xhost ACL entries added by Exegol"""
+        raw = self.get(self.Key.X11_ACL)
+        if raw is None:
+            return []
+        if type(raw) is bytes:
+            raw = raw.decode("utf-8")
+        try:
+            return [(str(display), str(entry)) for display, entry in json.loads(raw)]
+        except (ValueError, TypeError):
+            logger.debug("Invalid xhost ACL records in the datastore, ignoring them")
+            return []
+
+    def update_x11_acls(self, records: List[Tuple[str, str]]) -> None:
+        self.set(self.Key.X11_ACL, json.dumps(records) if records else None)
 
     # KV SECTION
     def get(self, key: Key) -> Optional[Union[str, bytes]]:

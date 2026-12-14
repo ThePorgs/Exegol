@@ -5,13 +5,19 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import TYPE_CHECKING, Dict, Iterable, List, Optional
 
 from exegol.config.EnvInfo import EnvInfo
+from exegol.config.SudoInfo import SudoInfo
 from exegol.console.ExegolPrompt import ExegolRich
 from exegol.console.ExegolStatus import ExegolStatus
 from exegol.exceptions.ExegolExceptions import CancelOperation
 from exegol.utils.ExeLog import logger
+from exegol.utils.LocalDatastore import LocalDatastore
+
+if TYPE_CHECKING:
+    # ExegolContainer imports this module
+    from exegol.model.ExegolContainer import ExegolContainer
 
 
 class GuiUtils:
@@ -115,13 +121,81 @@ class GuiUtils:
         return EnvInfo.get_env('WAYLAND_DISPLAY', 'wayland-0')
 
     @staticmethod
-    def run_x11_command(argv: List[str], env: Dict[str, str], hide_stderr: bool = False) -> None:
-        """Run a host X11 tool without a shell, ignoring its exit status"""
+    def run_x11_command(argv: List[str], env: Dict[str, str], hide_stderr: bool = False) -> Optional[str]:
+        """Run a host X11 tool without a shell. Return its standard output, or None when it fails"""
         try:
-            subprocess.run(argv, env=env, stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL if hide_stderr else None, check=False)
+            result = subprocess.run(argv, env=env, stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL if hide_stderr else None, check=False)
         except OSError as e:
             logger.debug(f"Unable to run {argv[0]}: {e}")
+            return None
+        if result.returncode != 0:
+            logger.debug(f"{argv[0]} exited with code {result.returncode}")
+            return None
+        return result.stdout.decode("utf-8", errors="replace")
+
+    @staticmethod
+    def getX11ClientUser() -> Optional[str]:
+        """Return the name of the host user whose uid the X11 clients of the containers connect with"""
+        if sys.platform == "win32":
+            return None
+        import pwd
+        # Containers are created with userns_mode=host, so their root is the host root unless the engine itself is rootless.
+        # A rootless engine is assumed to belong to the user running exegol.
+        uid = SudoInfo.getUserUid() if EnvInfo.isRootlessEngine() else 0
+        if uid is None:
+            return None
+        try:
+            return pwd.getpwuid(uid).pw_name
+        except KeyError:
+            logger.debug(f"No host user found for uid {uid}")
+            return None
+
+    @staticmethod
+    def __hasX11AclEntry(acl: str, entry: str) -> bool:
+        """Check if an xhost listing contains an entry, xhost prints the family in upper case (e.g. SI:localuser:root)"""
+        family, _, name = entry.partition(':')
+        for line in acl.splitlines():
+            line_family, separator, line_name = line.strip().partition(':')
+            if separator and line_family.lower() == family.lower() and line_name == name:
+                return True
+        return False
+
+    @classmethod
+    def grantX11Acl(cls, entry: str, env: Dict[str, str]) -> None:
+        """Add an entry to the xhost ACL of the display unless it is already present, and record that Exegol added it"""
+        acl = cls.run_x11_command(["xhost"], env)
+        if acl is None:
+            logger.debug("Unable to read the xhost ACL, skipping")
+            return
+        if cls.__hasX11AclEntry(acl, entry):
+            logger.debug(f"The xhost ACL already allows {entry}")
+            return
+        logger.debug(f"Adding xhost ACL to {entry}")
+        if cls.run_x11_command(["xhost", f"+{entry}"], env) is None:
+            return
+        record = (env.get("DISPLAY", ""), entry)
+        records = LocalDatastore().get_x11_acls()
+        if record not in records:
+            LocalDatastore().update_x11_acls(records + [record])
+
+    @classmethod
+    def revokeX11Acls(cls, containers: Iterable["ExegolContainer"]) -> None:
+        """Remove the xhost ACL entries added by Exegol once no running container uses the GUI anymore"""
+        records = LocalDatastore().get_x11_acls()
+        if not records:
+            return
+        if any(c.config.isGUIEnable() and c.isRunning() for c in containers):
+            logger.debug("A running container still uses the GUI, keeping the xhost ACL")
+            return
+        x11_env = EnvInfo.get_x11_client_env()
+        remaining = []
+        for display, entry in records:
+            logger.debug(f"Removing xhost ACL {entry} from display {display}")
+            if cls.run_x11_command(["xhost", f"-{entry}"], dict(x11_env, DISPLAY=display)) is None:
+                # Kept to retry on the next stop or remove
+                remaining.append((display, entry))
+        LocalDatastore().update_x11_acls(remaining)
 
     # # # # # # Mac specific methods # # # # # #
 

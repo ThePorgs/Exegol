@@ -649,7 +649,7 @@ class ExegolContainer(ExegolContainerTemplate, SelectableInterface):
         On Windows host, WSLg X11 don't have xhost ACL.
         :return:
         """
-        # On Windows host with WSLg no need to run xhost +local or xauth
+        # On Windows host with WSLg no need to run xhost or xauth
         if self.config.isGUIEnable() and not self.__xhost_applied and not EnvInfo.isWindowsHost():
             self.__xhost_applied = True  # Can be applied only once per execution
             if shutil.which("xhost") is None:
@@ -675,9 +675,12 @@ class ExegolContainer(ExegolContainerTemplate, SelectableInterface):
                     async with ExegolStatus(f"Starting XQuartz...", spinner_style="blue"):
                         GuiUtils.run_x11_command(["xhost", "+", "localhost"], x11_env)
                 elif not EnvInfo.isWindowsHost():
-                    logger.debug(f"Adding xhost ACL to local:{self.config.getUsername()}")
-                    # add linux local ACL
-                    GuiUtils.run_x11_command(["xhost", f"+local:{self.config.getUsername()}"], x11_env)
+                    # The local family ignores the user name and would allow every local user, so allow only the container user
+                    x11_user = GuiUtils.getX11ClientUser()
+                    if x11_user is None:
+                        logger.debug("Unable to find the host user of the container X11 clients, skipping xhost ACL")
+                    else:
+                        GuiUtils.grantX11Acl(f"si:localuser:{x11_user}", x11_env)
                 return
 
             if shutil.which("xauth") is None:
