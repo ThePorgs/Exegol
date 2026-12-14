@@ -218,8 +218,9 @@ class ExegolImage(SelectableInterface):
         # Set build date from labels
         self.__build_date = self.__image.labels.get(self.Labels.build_date.value, '') if self.__image.labels is not None else ''
         # Check if local image is sync with remote digest id (check up-to-date status)
-        image_repo, image_digest = self.__parseRepoDigests()
-        self.__is_update = (self.__profile_digest if self.__profile_digest else self.__digest) == image_digest
+        remote_digest = self.__profile_digest if self.__profile_digest else self.__digest
+        image_repo, image_digest = self.__parseRepoDigests(remote_digest)
+        self.__is_update = remote_digest == image_digest
         # If this image is remote, set digest ID
         self.__is_remote = not (len(self.__image.attrs["RepoDigests"]) == 0 and self.__checkLocalLabel())
         if self.__is_remote:
@@ -260,6 +261,7 @@ class ExegolImage(SelectableInterface):
         self.__setLatestVersion(meta.version)
         self.__setLatestRemoteId(meta.repo_digest)
         # Check if local image is sync with remote digest id (check up-to-date status)
+        self.__selectMatchingDigest(self.__profile_digest)
         self.__is_update = self.__digest == self.__profile_digest
         if not self.__digest:
             # If the digest is lost (multiple-arch but same tag installed locally) fallback to meta id (only if latest)
@@ -369,6 +371,7 @@ class ExegolImage(SelectableInterface):
                 self.__setLatestRemoteId(remote_digest)
                 if self.__digest:
                     # Compare current and remote latest digest for up-to-date status
+                    self.__selectMatchingDigest(self.__profile_digest)
                     self.__is_update = self.__digest == self.__profile_digest
             if version is not None:
                 # Set latest remote version
@@ -613,18 +616,34 @@ class ExegolImage(SelectableInterface):
         self.__repository = repo
         self.__is_official = self.isOfficialImage(repo)
 
-    def __parseRepoDigests(self) -> Tuple[str, str]:
+    def __parseRepoDigests(self, remote_digest: Optional[str] = None) -> Tuple[str, str]:
         """Parse the repository of a local image.
-        Return repository path and digest id from the current docker object."""
+        Return repository path and digest id from the current docker object.
+        An official digest equal to remote_digest is preferred over the first official one:
+        Podman records one digest per pulled manifest (platform image and index), Docker only one."""
         assert self.__image is not None
         default_repo = ""
         default_digest = ""
+        official_found = False
         for digest_id in self.__image.attrs["RepoDigests"]:
-            default_repo, default_digest = digest_id.split('@')
+            repo, digest = digest_id.split('@')
             # Find digest id from the right repository
-            if self.isOfficialImage(default_repo):
-                break
+            if self.isOfficialImage(repo):
+                if remote_digest and digest == remote_digest:
+                    return repo, digest
+                if not official_found:
+                    default_repo, default_digest = repo, digest
+                    official_found = True
+            elif not official_found:
+                default_repo, default_digest = repo, digest
         return default_repo, default_digest
+
+    def __selectMatchingDigest(self, remote_digest: str) -> None:
+        """Replace the current digest with the local one equal to remote_digest, if the image records it."""
+        if self.__image is not None and remote_digest:
+            _, digest = self.__parseRepoDigests(remote_digest)
+            if digest == remote_digest:
+                self.__setDigest(digest)
 
     def setRepository(self, repository: str) -> None:
         """Set the current image repository. For legacy compatibility of community images."""
