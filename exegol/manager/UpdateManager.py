@@ -78,6 +78,14 @@ class UpdateManager:
                 return None
 
         if selected_image is not None and type(selected_image) is ExegolImage:
+            requested_arch = OptionResolver().get(OptionKey.ARCH)
+            if selected_image.isInstall() and selected_image.getArch() != requested_arch:
+                logger.warning(f"The '{selected_image.getName()}' image is already installed for architecture "
+                               f"[blue]{selected_image.getArch()}[/blue], not [blue]{requested_arch}[/blue]. "
+                               f"An installed tag cannot be replaced by another architecture; skipping.")
+                logger.warning(f"Use [green]--arch {selected_image.getArch()}[/green] to update the installed image, "
+                               f"or uninstall it before installing it for [blue]{requested_arch}[/blue].")
+                return None
             # Update existing ExegolImage
             if await DockerUtils().downloadImage(selected_image, install_mode):
                 sync_result = None

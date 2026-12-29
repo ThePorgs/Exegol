@@ -243,6 +243,12 @@ class ExegolImage(SelectableInterface):
                 self.__setDiskUsage(disk_usage)
 
     def setMetaImage(self, meta: SupabaseImage) -> None:
+        # The locally installed image architecture is authoritative and must never be mixed with
+        # metadata published for another architecture.
+        if meta.arch != self.getArch():
+            logger.debug(f"Skipping remote metadata for '{self.getName()}': local architecture is "
+                         f"'{self.getArch()}', remote row is for '{meta.arch}'.")
+            return
         self.__is_remote = True
         self.__setRepository(meta.repository)
         self.__license = meta.license
@@ -435,16 +441,21 @@ class ExegolImage(SelectableInterface):
             - outdated : Don't match digest_id but match (latest) tag
             - local image : don't have any 'RepoDigests' because they are local
             - discontinued : image with 'RepoDigests' properties but not found in remote images (maybe too old)
+            - architecture conflict : remote row exists for the same tag but another architecture; keep local image untouched
             - unknown : no internet connection = no information from the registry
             - not install : other remote images without any match
         Return a list of ordered ExegolImage."""
         logger.debug("Comparing and merging local and remote images data")
         results = []
-        # Convert array to dict
-        remote_img_dict: Dict[str, SupabaseImage] = {}
+        # Convert array to dict, keyed by both tag and architecture. A tag alone is not unique
+        # across architectures and remote metadata must never be attached to a different arch.
+        remote_img_dict: Dict[Tuple[str, str], SupabaseImage] = {}
+        remote_tag_arches: Dict[str, Set[str]] = {}
         for r_img in remote_images:
-            remote_img_dict[r_img.tag] = r_img
-        remote_tag_matched: Set[str] = set()
+            remote_img_dict[(r_img.tag, r_img.arch)] = r_img
+            remote_tag_arches.setdefault(r_img.tag, set()).add(r_img.arch)
+        remote_tag_matched: Set[Tuple[str, str]] = set()
+        local_tag_arches: Dict[str, Set[str]] = {}
 
         # Searching a match for each local image
         logger.debug("Searching a match for each image installed")
@@ -456,6 +467,16 @@ class ExegolImage(SelectableInterface):
             if current_local_img.isLocal():
                 results.append(current_local_img)
                 continue
+            local_arch = current_local_img.getArch()
+            local_tags: Set[str] = {current_local_img.getName()}
+            for repo_tag in img.attrs.get('RepoTags', []):
+                if ':' in repo_tag:
+                    local_tags.add(repo_tag.rsplit(':', 1)[1])
+            label_tag = img.labels.get(cls.Labels.tag.value) if img.labels is not None else None
+            if label_tag:
+                local_tags.add(label_tag)
+            for local_tag in local_tags:
+                local_tag_arches.setdefault(local_tag, set()).add(local_arch)
             selected: Optional[SupabaseImage] = None
 
             skip_image = False
@@ -464,22 +485,25 @@ class ExegolImage(SelectableInterface):
                 for sub_image in img.attrs.get('RepoDigests', []):
                     current_image, current_id = sub_image.split('@')
                     for remote in remote_images:
-                        if remote.repo_digest == current_id:
+                        if remote.repo_digest == current_id and remote.arch == local_arch:
                             selected = remote
                             break
+                    if selected is not None:
+                        break
                 #current_tag = img.attrs.get('Config', {}).get('Labels', {}).get(cls.Labels.tag.value)
                 # Get tag from ExegolImage object instead of labels to handle the untagged outdated nightly case
                 current_tag = current_local_img.getName()
                 if selected is None and current_tag is not None:
-                    selected = remote_img_dict.get(current_tag)
+                    selected = remote_img_dict.get((current_tag, local_arch))
             else:
                 for sub_image in img.attrs.get('RepoTags', []):
                     # parse multi-tag images (latest tag / version specific tag)
-                    current_image, current_tag = sub_image.split(':')
-                    tag_match = remote_img_dict.get(current_tag)
+                    current_image, current_tag = sub_image.rsplit(':', 1)
+                    match_key = (current_tag, local_arch)
+                    tag_match = remote_img_dict.get(match_key)
                     # filter only lastest tag and skip version specific tags
                     if tag_match:
-                        if tag_match.tag not in remote_tag_matched:
+                        if match_key not in remote_tag_matched:
                             selected = tag_match
                             if tag_match.tag == "free":  # Solve full / free conflict
                                 break
@@ -490,11 +514,16 @@ class ExegolImage(SelectableInterface):
             if skip_image:
                 continue
             if selected:
-                # Remote match found
-                remote_tag_matched.add(selected.tag)
+                # Remote match found for the same architecture
+                remote_tag_matched.add((selected.tag, selected.arch))
                 current_local_img.setMetaImage(selected)
             else:
-                if len(remote_images) > 0 and not current_local_img.isVersionSpecific() and not current_local_img.isLocked():
+                # A remote row with the same tag but another architecture is a conflict, not a
+                # discontinued image. Its metadata must not be attached to this local image.
+                has_arch_conflict = any(local_tag in remote_tag_arches and local_arch not in remote_tag_arches[local_tag]
+                                        for local_tag in local_tags)
+                if len(remote_images) > 0 and not has_arch_conflict and \
+                        not current_local_img.isVersionSpecific() and not current_local_img.isLocked():
                     # If there is some result from internet but no match and this is not a local image, this image is probably discontinued or the remote image is too old (relative to other images)
                     # Excluding local version specific / outdated images
                     current_local_img.setAsDiscontinued()
@@ -503,7 +532,13 @@ class ExegolImage(SelectableInterface):
 
         # Add remote image left
         for current_remote in remote_images:
-            if current_remote.tag in remote_tag_matched:
+            match_key = (current_remote.tag, current_remote.arch)
+            if match_key in remote_tag_matched:
+                continue
+            occupied_arches = local_tag_arches.get(current_remote.tag)
+            if occupied_arches is not None and current_remote.arch not in occupied_arches:
+                logger.debug(f"Skipping remote image '{current_remote.tag}' ({current_remote.arch}): "
+                             f"tag is already installed for {', '.join(sorted(occupied_arches))}.")
                 continue
             results.append(ExegolImage(meta_img=current_remote))
 
