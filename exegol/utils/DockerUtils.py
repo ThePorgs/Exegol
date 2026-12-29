@@ -534,6 +534,13 @@ class DockerUtils(metaclass=MetaSingleton):
                         local_images.extend(await self.__listCustomLocalImages(custom))
                     logger.verbose("Retrieved [green]custom[/green] images")
                 local_images_with_size = [ExegolImage(docker_image=img, meta_size=self.__resolve_image_size(img)) for img in local_images]
+                # Installed images must be compared with metadata from their own architecture,
+                # even when --arch selects another architecture for new images.
+                requested_arch = OptionResolver().get(OptionKey.ARCH)
+                extra_archs = {img.getArch() for img in local_images_with_size} - {requested_arch}
+                if extra_archs and not OptionResolver().get(OptionKey.OFFLINE_MODE):
+                    logger.verbose(f"Fetching image metadata for installed architecture(s): {', '.join(sorted(extra_archs))}")
+                    remote_images.extend(await SupabaseUtils.list_all_images(extra_archs))
                 self.__images = ExegolImage.mergeImages(remote_images, local_images_with_size)
         result = self.__images
         assert result is not None
@@ -775,6 +782,12 @@ class DockerUtils(metaclass=MetaSingleton):
             return False
         if ExegolImage.UNKNOWN_STATUS in image.getStatus():
             logger.warning("This image cannot be downloaded at this time. Please try again later.")
+            return False
+        requested_arch = OptionResolver().get(OptionKey.ARCH)
+        if image.isInstall() and image.getArch() != requested_arch:
+            logger.warning(f"The '{image.getName()}' image is already installed for architecture "
+                           f"[blue]{image.getArch()}[/blue], not [blue]{requested_arch}[/blue]. "
+                           f"An installed tag cannot be replaced by another architecture; skipping pull.")
             return False
         auth_config: Optional[dict] = None
         if await image.pullAuthNeeded():

@@ -2,7 +2,7 @@ from datetime import datetime
 import logging
 from enum import Enum
 from json import JSONDecodeError
-from typing import Optional, Union, List, Tuple, Dict, cast
+from typing import Optional, Union, List, Tuple, Dict, cast, Iterable
 
 from httpx import ConnectError, TransportError
 from postgrest import APIError, AsyncFilterRequestBuilder, \
@@ -362,17 +362,21 @@ class SupabaseUtils:
     ### images table ###
 
     @classmethod
-    async def list_all_images(cls, arch: str) -> List[SupabaseImage]:
+    async def list_all_images(cls, arch: Union[str, Iterable[str]]) -> List[SupabaseImage]:
         from exegol.config.OptionResolver import OptionKey, OptionResolver  # deferred: see module header
         if OptionResolver().get(OptionKey.OFFLINE_MODE):
             logger.warning("Can't list online images without Internet access. Skipping.")
             return []
-        logger.debug(f"Listing images from metadata table")
-        image_list = await cls.__execute((await cls.__create_client())
-                                         .table("images")
-                                         .select("*")
-                                         .eq("arch", arch)
-                                         .not_.is_("version", None))
+        arch_list = [arch] if isinstance(arch, str) else sorted(set(arch))
+        if not arch_list:
+            return []
+        logger.debug(f"Listing images from metadata table for architecture(s): {', '.join(arch_list)}")
+        query = (await cls.__create_client()).table("images").select("*")
+        if len(arch_list) == 1:
+            arch_filter = query.eq("arch", arch_list[0])
+        else:
+            arch_filter = query.in_("arch", arch_list)
+        image_list = await cls.__execute(arch_filter.not_.is_("version", None))
         supa_images: List[SupabaseImage] = []
         if image_list is not None:
             # Pydantic validation

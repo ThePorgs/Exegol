@@ -101,7 +101,9 @@ class Command:
                            action="store",
                            choices={"amd64", "arm64"},
                            default=EnvInfo.arch,
-                           help=f"Overwrite default image architecture (default, host's arch: [blue]{EnvInfo.arch}[/blue])")
+                           help=f"Select image architecture for images not already installed "
+                                f"(default, host's arch: [blue]{EnvInfo.arch}[/blue]). "
+                                "An installed tag keeps its own architecture; uninstall it before switching.")
         self.offline_mode = Option("--offline",
                                    dest="offline_mode",
                                    action="store_true",
